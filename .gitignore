@@ -1,5 +1,5 @@
-node_modules/
-client/node_modules
 *.sql
 *.zip
-client/public/meta-media/
+node_modules/
+client/node_modules
+client/public/meta-media/yKfXHS_qr.mp4
