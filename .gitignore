@@ -2,11 +2,4 @@ node_modules/
 client/node_modules
 *.sql
 *.zip
-*.sql
-*.zip
-
 client/public/meta-media/
-client/public/media/
-client/public/recordings/
-client/public/telegram/
-client/public/notification/
