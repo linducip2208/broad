@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Atur Masa Aktif Plan - Admin</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Inter','Segoe UI',sans-serif}
+body{background:#f5f6fa;color:#1a1a2e;min-height:100vh}
+header{background:linear-gradient(135deg,#1a1a2e,#16213e);color:#fff;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header h1{font-size:1.15rem;font-weight:600}
+header button{background:#e94560;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-weight:500}
+.container{max-width:1000px;margin:24px auto;padding:0 16px}
+.card{background:#fff;border-radius:12px;box-shadow:0 1px 6px rgba(0,0,0,.06);padding:24px;margin-bottom:20px}
+.card h2{font-size:1rem;font-weight:600;margin-bottom:16px}
+.row{display:flex;flex-direction:column;gap:12px}
+.row label{font-size:.8rem;font-weight:500;color:#555}
+.row input{width:100%;padding:10px 14px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:.85rem;transition:border-color .2s}
+.row input:focus{outline:none;border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.1)}
+button.save{background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff;border:none;padding:10px 24px;border-radius:8px;cursor:pointer;font-weight:500;font-size:.85rem;transition:all .2s;align-self:flex-start}
+button.save:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(99,102,241,.3)}
+.msg{padding:10px 16px;border-radius:8px;font-size:.8rem;margin-bottom:16px;display:none}
+.msg.success{display:block;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}
+.msg.error{display:block;background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
+.login-box{max-width:400px;margin:100px auto}
+.toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+.toolbar input{flex:1;min-width:200px;padding:10px 14px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:.85rem}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{width:100%;border-collapse:collapse;font-size:.82rem;min-width:760px}
+th,td{padding:12px 14px;text-align:left;border-bottom:1px solid #edf0f5;vertical-align:middle}
+th{font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:#6b7280;background:#fafbfc}
+tr:hover td{background:#f9faff}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.72rem;font-weight:600}
+.pill.ok{background:#ecfdf5;color:#047857}
+.pill.warn{background:#fffbeb;color:#b45309}
+.pill.dead{background:#fef2f2;color:#b91c1c}
+.pill.none{background:#f1f5f9;color:#64748b}
+.cell-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.cell-actions input[type=date]{padding:7px 10px;border:1.5px solid #e2e8f0;border-radius:7px;font-size:.8rem}
+.mini{padding:7px 12px;border-radius:7px;border:none;cursor:pointer;font-size:.78rem;font-weight:600;background:#6366f1;color:#fff}
+.mini:hover{background:#4f46e5}
+.quick{display:flex;gap:4px;flex-wrap:wrap}
+.quick button{padding:5px 9px;font-size:.72rem;border:1.5px solid #e2e8f0;background:#fff;border-radius:6px;cursor:pointer;font-weight:600;color:#475569}
+.quick button:hover{border-color:#6366f1;color:#6366f1}
+.note{font-size:.78rem;color:#64748b;margin-top:6px}
+.email{font-weight:600}
+.uid{font-size:.72rem;color:#94a3b8}
+@media(max-width:640px){table{min-width:640px}.container{padding:0 10px}}
+</style>
+</head>
+<body>
+
+<!-- Login -->
+<div id="loginBox" class="login-box card">
+  <h2 style="text-align:center;margin-bottom:20px">Login Admin</h2>
+  <div class="row">
+    <label>Email</label>
+    <input type="email" id="adminEmail" placeholder="email admin" value="lindu@act.co.id">
+  </div>
+  <div class="row">
+    <label>Password</label>
+    <input type="password" id="adminPass" placeholder="password">
+  </div>
+  <div id="loginMsg" class="msg"></div>
+  <button class="save" onclick="doLogin()" style="width:100%;margin-top:8px">Login</button>
+</div>
+
+<!-- Panel -->
+<div id="panelBox" style="display:none">
+  <header>
+    <h1>📅 Atur Masa Aktif Plan (Expiry)</h1>
+    <button onclick="doLogout()">Logout</button>
+  </header>
+  <div class="container">
+    <div class="card">
+      <div class="toolbar">
+        <input type="text" id="search" placeholder="🔎 Cari nama / email / uid..." oninput="renderRows()">
+        <button class="save" onclick="loadUsers()">↻ Muat Ulang</button>
+      </div>
+      <div id="listMsg" class="msg"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Plan</th>
+              <th>Expired Saat Ini</th>
+              <th>Sisa</th>
+              <th>Set Tanggal Baru (Kalender)</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p class="note">Pilih tanggal dari kalender lalu klik <b>Simpan</b>. Tombol cepat (+1 bln, dst) menghitung dari hari ini. Masa aktif berlaku sampai akhir hari tanggal yang dipilih.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+let adminToken = '';
+let USERS = [];
+
+function showMsg(id, text, type){
+  const el = document.getElementById(id);
+  el.textContent = text; el.className = 'msg ' + type;
+  if(type === 'success') setTimeout(()=> el.className = 'msg', 3000);
+}
+
+async function doLogin(){
+  const email = document.getElementById('adminEmail').value;
+  const password = document.getElementById('adminPass').value;
+  try{
+    const res = await fetch('/api/admin/login',{
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json();
+    if(data.success && data.token){
+      adminToken = data.token;
+      document.getElementById('loginBox').style.display = 'none';
+      document.getElementById('panelBox').style.display = 'block';
+      loadUsers();
+    } else {
+      showMsg('loginMsg', data.msg || 'Login gagal', 'error');
+    }
+  }catch(e){ showMsg('loginMsg','Gagal terhubung ke server','error'); }
+}
+
+function doLogout(){
+  adminToken=''; USERS=[];
+  document.getElementById('loginBox').style.display='block';
+  document.getElementById('panelBox').style.display='none';
+}
+
+function fmtDate(ts){
+  const n = parseInt(ts);
+  if(!ts || isNaN(n)) return null;
+  return new Date(n);
+}
+function dateForInput(d){
+  const y=d.getFullYear(), m=String(d.getMonth()+1).padStart(2,'0'), day=String(d.getDate()).padStart(2,'0');
+  return `${y}-${m}-${day}`;
+}
+function daysLeft(ts){
+  const d = fmtDate(ts); if(!d) return null;
+  const diff = Math.ceil((d.getTime() - Date.now())/(1000*60*60*24));
+  return diff;
+}
+function planTitle(planStr){
+  try{ const p = JSON.parse(planStr||'{}'); return p.title || null; }catch(e){ return null; }
+}
+
+async function loadUsers(){
+  try{
+    const res = await fetch('/api/admin/get_users',{ headers:{ 'Authorization':'Bearer '+adminToken }});
+    const json = await res.json();
+    if(json.logout){ showMsg('listMsg','Sesi habis, login ulang','error'); return doLogout(); }
+    USERS = json.data || [];
+    renderRows();
+  }catch(e){ showMsg('listMsg','Gagal memuat user','error'); }
+}
+
+function renderRows(){
+  const q = (document.getElementById('search').value||'').toLowerCase();
+  const tbody = document.getElementById('rows');
+  const list = USERS.filter(u=>{
+    if(!q) return true;
+    return (`${u.name||''} ${u.email||''} ${u.uid||''}`).toLowerCase().includes(q);
+  });
+  if(list.length===0){ tbody.innerHTML='<tr><td colspan="5" style="text-align:center;color:#94a3b8;padding:24px">Tidak ada user</td></tr>'; return; }
+
+  tbody.innerHTML = list.map(u=>{
+    const d = fmtDate(u.plan_expire);
+    const dl = daysLeft(u.plan_expire);
+    const title = planTitle(u.plan);
+    let expText = d ? d.toLocaleDateString('id-ID',{day:'2-digit',month:'short',year:'numeric'}) : '<span class="pill none">Belum diset</span>';
+    let sisa;
+    if(dl===null) sisa = '<span class="pill none">-</span>';
+    else if(dl<=0) sisa = '<span class="pill dead">Expired</span>';
+    else if(dl<=7) sisa = `<span class="pill warn">${dl} hari</span>`;
+    else sisa = `<span class="pill ok">${dl} hari</span>`;
+    const inputVal = d ? dateForInput(d) : '';
+    const uid = u.uid;
+    return `<tr>
+      <td><div class="email">${u.name||'(tanpa nama)'}</div><div>${u.email||''}</div><div class="uid">${uid}</div></td>
+      <td>${title ? title : '<span class="pill none">No Plan</span>'}</td>
+      <td>${expText}</td>
+      <td>${sisa}</td>
+      <td>
+        <div class="cell-actions">
+          <input type="date" id="date-${uid}" value="${inputVal}">
+          <button class="mini" onclick="saveExpire('${uid}')">Simpan</button>
+        </div>
+        <div class="quick" style="margin-top:6px">
+          <button onclick="quickSet('${uid}',1)">+1 bln</button>
+          <button onclick="quickSet('${uid}',2)">+2 bln</button>
+          <button onclick="quickSet('${uid}',3)">+3 bln</button>
+          <button onclick="quickSet('${uid}',6)">+6 bln</button>
+          <button onclick="quickSet('${uid}',12)">+1 thn</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function quickSet(uid, months){
+  const d = new Date();
+  d.setMonth(d.getMonth()+months);
+  document.getElementById('date-'+uid).value = dateForInput(d);
+}
+
+async function saveExpire(uid){
+  const val = document.getElementById('date-'+uid).value;
+  if(!val){ showMsg('listMsg','Pilih tanggal dulu','error'); return; }
+  try{
+    const res = await fetch('/api/admin/set_plan_expire',{
+      method:'POST',
+      headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+adminToken },
+      body: JSON.stringify({ uid, expire: val })
+    });
+    const data = await res.json();
+    if(data.logout){ return doLogout(); }
+    if(data.success){
+      const u = USERS.find(x=>x.uid===uid);
+      if(u) u.plan_expire = String(data.plan_expire);
+      renderRows();
+      showMsg('listMsg','Masa aktif diperbarui: '+val,'success');
+    } else {
+      showMsg('listMsg', data.msg || 'Gagal menyimpan','error');
+    }
+  }catch(e){ showMsg('listMsg','Error menyimpan','error'); }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Admin Settings - whatsCRM</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Inter','Segoe UI',sans-serif}
+body{background:#f5f6fa;color:#1a1a2e;min-height:100vh}
+header{background:linear-gradient(135deg,#1a1a2e,#16213e);color:#fff;padding:16px 24px;display:flex;align-items:center;justify-content:space-between}
+header h1{font-size:1.2rem;font-weight:600}
+header button{background:#e94560;color:#fff;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;font-weight:500}
+.container{max-width:900px;margin:24px auto;padding:0 16px}
+.card{background:#fff;border-radius:12px;box-shadow:0 1px 6px rgba(0,0,0,.06);padding:24px;margin-bottom:20px}
+.card h2{font-size:1rem;font-weight:600;margin-bottom:16px;display:flex;align-items:center;gap:8px}
+.row{display:flex;flex-direction:column;gap:12px}
+.row label{font-size:.8rem;font-weight:500;color:#555}
+.row input,.row textarea{width:100%;padding:10px 14px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:.85rem;transition:border-color .2s}
+.row input:focus,.row textarea:focus{outline:none;border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.1)}
+.row textarea{min-height:100px;resize:vertical}
+button.save{background:linear-gradient(135deg,#6366f1,#4f46e5);color:#fff;border:none;padding:10px 24px;border-radius:8px;cursor:pointer;font-weight:500;font-size:.85rem;transition:all .2s;align-self:flex-start}
+button.save:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(99,102,241,.3)}
+.msg{padding:10px 16px;border-radius:8px;font-size:.8rem;margin-bottom:16px;display:none}
+.msg.success{display:block;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0}
+.msg.error{display:block;background:#fef2f2;color:#991b1b;border:1px solid #fecaca}
+.login-box{max-width:400px;margin:100px auto}
+.tabs{display:flex;gap:4px;margin-bottom:20px;flex-wrap:wrap}
+.tab{padding:8px 16px;border-radius:8px;cursor:pointer;font-size:.8rem;font-weight:500;border:1.5px solid #e2e8f0;background:#fff;transition:all .2s}
+.tab.active{background:#6366f1;color:#fff;border-color:#6366f1}
+.tab:hover:not(.active){border-color:#6366f1;color:#6366f1}
+</style>
+</head>
+<body>
+
+<!-- Login -->
+<div id="loginBox" class="login-box card">
+  <h2 style="text-align:center;margin-bottom:20px">Admin Settings Login</h2>
+  <div class="row">
+    <label>Email</label>
+    <input type="email" id="adminEmail" placeholder="admin email" value="lindu@act.co.id">
+  </div>
+  <div class="row">
+    <label>Password</label>
+    <input type="password" id="adminPass" placeholder="password" value="password123">
+  </div>
+  <div id="loginMsg" class="msg"></div>
+  <button class="save" onclick="doLogin()" style="width:100%">Login</button>
+</div>
+
+<!-- Settings -->
+<div id="settingsBox" style="display:none">
+  <header>
+    <h1>⚙️ Admin Settings</h1>
+    <button onclick="doLogout()">Logout</button>
+  </header>
+  <div class="container">
+    <div class="tabs">
+      <span class="tab active" onclick="switchTab(this,'tab-telegram')">📨 Telegram</span>
+      <span class="tab" onclick="switchTab(this,'tab-instagram')">📷 Instagram</span>
+      <span class="tab" onclick="switchTab(this,'tab-fcm')">🔔 Web Push (FCM)</span>
+      <span class="tab" onclick="switchTab(this,'tab-embed')">🔗 Embed</span>
+    </div>
+
+    <!-- Telegram -->
+    <div id="tab-telegram" class="card">
+      <h2>📨 Telegram Configuration</h2>
+      <div id="telegramMsg" class="msg"></div>
+      <div class="row">
+        <label>Telegram App ID (api_id)</label>
+        <input type="text" id="teleAppId" placeholder="from my.telegram.org">
+      </div>
+      <div class="row">
+        <label>Telegram App Hash (api_hash)</label>
+        <input type="text" id="teleHash" placeholder="from my.telegram.org">
+      </div>
+      <button class="save" onclick="saveTelegram()">Save Telegram Config</button>
+    </div>
+
+    <!-- Instagram -->
+    <div id="tab-instagram" class="card">
+      <h2>📷 Instagram Configuration</h2>
+      <div id="instaMsg" class="msg"></div>
+      <div class="row">
+        <label>Instagram App ID</label>
+        <input type="text" id="instaAppId" placeholder="Meta App ID">
+      </div>
+      <div class="row">
+        <label>Instagram App Secret</label>
+        <input type="text" id="instaAppSecret" placeholder="Meta App Secret">
+      </div>
+      <button class="save" onclick="saveInstagram()">Save Instagram Config</button>
+    </div>
+
+    <!-- FCM -->
+    <div id="tab-fcm" class="card">
+      <h2>🔔 Web Push Notifications (FCM)</h2>
+      <div id="fcmMsg" class="msg"></div>
+      <div class="row">
+        <label>FCM API Key</label>
+        <input type="text" id="fcmApiKey" placeholder="Firebase Web API Key">
+      </div>
+      <div class="row">
+        <label>FCM Auth Domain</label>
+        <input type="text" id="fcmAuthDomain" placeholder="project.firebaseapp.com">
+      </div>
+      <div class="row">
+        <label>FCM Project ID</label>
+        <input type="text" id="fcmProjectId" placeholder="firebase project id">
+      </div>
+      <div class="row">
+        <label>FCM Storage Bucket</label>
+        <input type="text" id="fcmStorageBucket" placeholder="project.appspot.com">
+      </div>
+      <div class="row">
+        <label>FCM Messaging Sender ID</label>
+        <input type="text" id="fcmMessagingSenderId" placeholder="numeric sender id">
+      </div>
+      <div class="row">
+        <label>FCM App ID</label>
+        <input type="text" id="fcmAppId" placeholder="1:xxxxx:web:xxxxx">
+      </div>
+      <div class="row">
+        <label>FCM Measurement ID</label>
+        <input type="text" id="fcmMeasurementId" placeholder="G-XXXXXXXXXX">
+      </div>
+      <div class="row">
+        <label>FCM VAPID Key</label>
+        <input type="text" id="fcmVapidKey" placeholder="public vapid key">
+      </div>
+      <div class="row">
+        <label>FCM Client Email</label>
+        <input type="text" id="fcmClientEmail" placeholder="firebase-adminsdk@project.iam.gserviceaccount.com">
+      </div>
+      <div class="row">
+        <label>FCM Private Key</label>
+        <textarea id="fcmPrivateKey" placeholder='-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----'></textarea>
+      </div>
+      <button class="save" onclick="saveFCM()">Save FCM Config</button>
+    </div>
+
+    <!-- Embed -->
+    <div id="tab-embed" class="card">
+      <h2>🔗 Embed Widget Configuration</h2>
+      <div id="embedMsg" class="msg"></div>
+      <div class="row">
+        <label>Embed App ID</label>
+        <input type="text" id="embedAppId" placeholder="Facebook App ID">
+      </div>
+      <div class="row">
+        <label>Embed App Secret</label>
+        <input type="text" id="embedAppSec" placeholder="App Secret">
+      </div>
+      <div class="row">
+        <label>Embed App Config</label>
+        <input type="text" id="embedAppConfig" placeholder="Config ID">
+      </div>
+      <button class="save" onclick="saveEmbed()">Save Embed Config</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let adminToken = '';
+
+function showMsg(id, text, type) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  el.className = 'msg ' + type;
+  if (type === 'success') setTimeout(() => el.className = 'msg', 3000);
+}
+
+async function doLogin() {
+  const email = document.getElementById('adminEmail').value;
+  const password = document.getElementById('adminPass').value;
+  try {
+    const res = await fetch('/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json();
+    if (data.success) {
+      adminToken = data.token;
+      document.getElementById('loginBox').style.display = 'none';
+      document.getElementById('settingsBox').style.display = 'block';
+      loadAllSettings();
+    } else {
+      showMsg('loginMsg', data.msg || 'Login failed', 'error');
+    }
+  } catch (e) {
+    showMsg('loginMsg', 'Connection error', 'error');
+  }
+}
+
+function doLogout() {
+  adminToken = '';
+  document.getElementById('loginBox').style.display = 'block';
+  document.getElementById('settingsBox').style.display = 'none';
+}
+
+function switchTab(el, tabId) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+  document.querySelectorAll('.card').forEach(c => c.style.display = 'none');
+  document.getElementById(tabId).style.display = 'block';
+}
+
+async function loadAllSettings() {
+  try {
+    const res = await fetch('/api/admin/get_payment_gateway_admin', {
+      headers: { 'Authorization': 'Bearer ' + adminToken }
+    });
+    const json = await res.json();
+    const d = json.data || {};
+    if (d.teleAppId) document.getElementById('teleAppId').value = d.teleAppId;
+    if (d.teleHash) document.getElementById('teleHash').value = d.teleHash;
+    if (d.insta_app_id) document.getElementById('instaAppId').value = d.insta_app_id;
+    if (d.insta_app_secret) document.getElementById('instaAppSecret').value = d.insta_app_secret;
+    if (d.fcm_apiKey) document.getElementById('fcmApiKey').value = d.fcm_apiKey;
+    if (d.fcm_authDomain) document.getElementById('fcmAuthDomain').value = d.fcm_authDomain;
+    if (d.fcm_projectId) document.getElementById('fcmProjectId').value = d.fcm_projectId;
+    if (d.fcm_storageBucket) document.getElementById('fcmStorageBucket').value = d.fcm_storageBucket;
+    if (d.fcm_messagingSenderId) document.getElementById('fcmMessagingSenderId').value = d.fcm_messagingSenderId;
+    if (d.fcm_appId) document.getElementById('fcmAppId').value = d.fcm_appId;
+    if (d.fcm_measurementId) document.getElementById('fcmMeasurementId').value = d.fcm_measurementId;
+    if (d.fcm_vapidKey) document.getElementById('fcmVapidKey').value = d.fcm_vapidKey;
+    if (d.fcm_clientEmail) document.getElementById('fcmClientEmail').value = d.fcm_clientEmail;
+    if (d.fcm_privateKey) document.getElementById('fcmPrivateKey').value = d.fcm_privateKey;
+    if (d.embed_app_id) document.getElementById('embedAppId').value = d.embed_app_id;
+    if (d.embed_app_sec) document.getElementById('embedAppSec').value = d.embed_app_sec;
+    if (d.embed_app_config) document.getElementById('embedAppConfig').value = d.embed_app_config;
+    // Hide all cards except first
+    document.querySelectorAll('.card').forEach((c, i) => c.style.display = i === 0 ? 'block' : 'none');
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function saveTelegram() {
+  try {
+    const res = await fetch('/api/admin/update_tele_config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + adminToken },
+      body: JSON.stringify({
+        teleAppId: document.getElementById('teleAppId').value,
+        teleHash: document.getElementById('teleHash').value
+      })
+    });
+    const data = await res.json();
+    showMsg('telegramMsg', data.msg || 'Saved!', data.success ? 'success' : 'error');
+  } catch (e) {
+    showMsg('telegramMsg', 'Error saving', 'error');
+  }
+}
+
+async function saveInstagram() {
+  try {
+    const res = await fetch('/api/web/update_insta_config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + adminToken },
+      body: JSON.stringify({
+        insta_app_id: document.getElementById('instaAppId').value,
+        insta_app_secret: document.getElementById('instaAppSecret').value
+      })
+    });
+    const data = await res.json();
+    showMsg('instaMsg', data.msg || 'Saved!', data.success ? 'success' : 'error');
+  } catch (e) {
+    showMsg('instaMsg', 'Error saving', 'error');
+  }
+}
+
+async function saveFCM() {
+  try {
+    const res = await fetch('/api/admin/update_fcm_data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + adminToken },
+      body: JSON.stringify({
+        fcm_apiKey: document.getElementById('fcmApiKey').value,
+        fcm_authDomain: document.getElementById('fcmAuthDomain').value,
+        fcm_projectId: document.getElementById('fcmProjectId').value,
+        fcm_storageBucket: document.getElementById('fcmStorageBucket').value,
+        fcm_messagingSenderId: document.getElementById('fcmMessagingSenderId').value,
+        fcm_appId: document.getElementById('fcmAppId').value,
+        fcm_measurementId: document.getElementById('fcmMeasurementId').value,
+        fcm_vapidKey: document.getElementById('fcmVapidKey').value,
+        fcm_clientEmail: document.getElementById('fcmClientEmail').value,
+        fcm_privateKey: document.getElementById('fcmPrivateKey').value
+      })
+    });
+    const data = await res.json();
+    showMsg('fcmMsg', data.msg || 'Saved!', data.success ? 'success' : 'error');
+  } catch (e) {
+    showMsg('fcmMsg', 'Error saving', 'error');
+  }
+}
+
+async function saveEmbed() {
+  try {
+    const res = await fetch('/api/admin/update_embed_config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + adminToken },
+      body: JSON.stringify({
+        embed_app_sec: document.getElementById('embedAppSec').value,
+        embed_app_id: document.getElementById('embedAppId').value,
+        embed_app_config: document.getElementById('embedAppConfig').value
+      })
+    });
+    const data = await res.json();
+    showMsg('embedMsg', data.msg || 'Saved!', data.success ? 'success' : 'error');
+  } catch (e) {
+    showMsg('embedMsg', 'Error saving', 'error');
+  }
+}
+</script>
+</body>
+</html>
