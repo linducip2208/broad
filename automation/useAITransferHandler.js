@@ -321,6 +321,25 @@ const aiTransferHandler = async (inputData, conversationHistory) => {
         } else {
           messages.push({ role: msg.role, content: caption });
         }
+      } else if (msg.tool_call_id) {
+        // Tool/function response message
+        messages.push({ role: "tool", tool_call_id: msg.tool_call_id, content: msg.content });
+      } else if (msg.tool_calls) {
+        // Assistant message with tool_calls
+        messages.push({ role: "assistant", content: msg.content, tool_calls: msg.tool_calls });
+      }
+    }
+
+    // Append extra messages from function calling loop
+    if (currentInputData._extraMessages) {
+      for (const em of currentInputData._extraMessages) {
+        if (em.tool_call_id) {
+          messages.push({ role: "tool", tool_call_id: em.tool_call_id, content: em.content });
+        } else if (em.tool_calls) {
+          messages.push({ role: "assistant", content: em.content, tool_calls: em.tool_calls });
+        } else {
+          messages.push(em);
+        }
       }
     }
 

@@ -3778,4 +3778,348 @@ router.post("/delete_chat_tag", validateUser, async (req, res) => {
   }
 });
 
+// ─── AI Global Config ────────────────────────────────────────────────────
+
+// GET /api/user/get_ai_config
+router.get("/get_ai_config", validateUser, async (req, res) => {
+  try {
+    const [row] = await query(`SELECT * FROM ai_config WHERE uid = ?`, [req.decode.uid]);
+    res.json({ success: true, data: row || null });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
+  }
+});
+
+// POST /api/user/update_ai_config
+router.post("/update_ai_config", validateUser, async (req, res) => {
+  try {
+    const { provider, api_key, model, enabled, default_language, temperature, max_history, system_prompt } = req.body;
+    const [exist] = await query(`SELECT id FROM ai_config WHERE uid = ?`, [req.decode.uid]);
+
+    if (exist) {
+      await query(
+        `UPDATE ai_config SET provider = ?, api_key = ?, model = ?, enabled = ?, default_language = ?, temperature = ?, max_history = ?, system_prompt = ? WHERE uid = ?`,
+        [provider || "openai", api_key || "", model || "gpt-3.5-turbo", enabled ? 1 : 0, default_language || "id", temperature || 0.7, max_history || 5, system_prompt || null, req.decode.uid]
+      );
+    } else {
+      await query(
+        `INSERT INTO ai_config (uid, provider, api_key, model, enabled, default_language, temperature, max_history, system_prompt) VALUES (?,?,?,?,?,?,?,?,?)`,
+        [req.decode.uid, provider || "openai", api_key || "", model || "gpt-3.5-turbo", enabled ? 1 : 0, default_language || "id", temperature || 0.7, max_history || 5, system_prompt || null]
+      );
+    }
+    res.json({ success: true, msg: "AI config saved" });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
+  }
+});
+
+// ─── AI Knowledge Base (CSV Upload) ──────────────────────────────────────
+
+// GET /api/user/get_ai_knowledge
+router.get("/get_ai_knowledge", validateUser, async (req, res) => {
+  try {
+    const rows = await query(`SELECT * FROM ai_knowledge WHERE uid = ? ORDER BY id DESC`, [req.decode.uid]);
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
+  }
+});
+
+// POST /api/user/upload_ai_knowledge — upload CSV & simpan sebagai knowledge
+router.post("/upload_ai_knowledge", validateUser, async (req, res) => {
+  try {
+    if (!req.files || !req.files.file) {
+      return res.json({ success: false, msg: "File CSV wajib diupload" });
+    }
+
+    const { title } = req.body;
+    const csvBuffer = req.files.file.data;
+    const csvText = csvBuffer.toString("utf8");
+
+    // Parse CSV sederhana
+    const lines = csvText.split(/\r?\n/).filter(l => l.trim());
+    if (lines.length < 2) {
+      return res.json({ success: false, msg: "CSV minimal punya 1 header + 1 baris data" });
+    }
+
+    const headers = lines[0].split(",").map(h => h.trim().toLowerCase());
+    const rows = [];
+    for (let i = 1; i < lines.length; i++) {
+      const cols = lines[i].split(",").map(c => c.trim());
+      const row = {};
+      headers.forEach((h, idx) => { row[h] = cols[idx] || ""; });
+      rows.push(row);
+    }
+
+    const content = JSON.stringify({ headers, rows });
+    const itemCount = rows.length;
+
+    await query(
+      `INSERT INTO ai_knowledge (uid, title, content, item_count) VALUES (?,?,?,?)`,
+      [req.decode.uid, title || "Knowledge CSV", content, itemCount]
+    );
+
+    res.json({ success: true, msg: `${itemCount} item berhasil diupload`, data: { item_count: itemCount } });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
+  }
+});
+
+// POST /api/user/del_ai_knowledge
+router.post("/del_ai_knowledge", validateUser, async (req, res) => {
+  try {
+    const { id } = req.body;
+    await query(`DELETE FROM ai_knowledge WHERE id = ? AND uid = ?`, [id, req.decode.uid]);
+    res.json({ success: true, msg: "Knowledge dihapus" });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
+  }
+});
+
+// POST /api/user/toggle_ai_knowledge
+router.post("/toggle_ai_knowledge", validateUser, async (req, res) => {
+  try {
+    const { id, active } = req.body;
+    await query(`UPDATE ai_knowledge SET is_active = ? WHERE id = ? AND uid = ?`, [active ? 1 : 0, id, req.decode.uid]);
+    res.json({ success: true });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
+  }
+});
+
+// POST /api/user/upload_ai_url — fetch URL, simpan teks sebagai knowledge
+router.post("/upload_ai_url", validateUser, async (req, res) => {
+  try {
+    const { urls, title } = req.body;
+
+    if (!urls || !Array.isArray(urls) || urls.length === 0) {
+      return res.json({ success: false, msg: "Minimal 1 URL wajib diisi" });
+    }
+
+    if (urls.length > 5) {
+      return res.json({ success: false, msg: "Maksimal 5 URL sekali upload" });
+    }
+
+    // Cek total URL user (max 20)
+    const [countRow] = await query(
+      `SELECT COUNT(*) as cnt FROM ai_knowledge WHERE uid = ? AND title LIKE '[URL]%'`,
+      [req.decode.uid]
+    );
+    if (countRow.cnt >= 20) {
+      return res.json({ success: false, msg: "Maksimal 20 URL. Hapus yang lama dulu." });
+    }
+
+    const axios = require("axios");
+    const results = [];
+
+    for (const url of urls) {
+      try {
+        const response = await axios.get(url.trim(), {
+          timeout: 10000,
+          headers: { "User-Agent": "Mozilla/5.0 (compatible; ChatBalasPro/1.0)" },
+          maxContentLength: 100 * 1024, // 100KB max
+        });
+
+        // Strip HTML tags, scripts, CSS
+        let text = response.data;
+        text = text.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "");
+        text = text.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "");
+        text = text.replace(/<[^>]+>/g, " ");
+        text = text.replace(/&[a-z]+;/gi, " ");
+        text = text.replace(/\s+/g, " ").trim();
+        text = text.substring(0, 3000);
+
+        if (text.length > 50) {
+          const content = JSON.stringify({
+            headers: ["url", "title", "content"],
+            rows: [{ url: url.trim(), title: title || new URL(url).hostname, content: text }],
+          });
+
+          await query(
+            `INSERT INTO ai_knowledge (uid, title, content, item_count, is_active) VALUES (?,?,?,?,?)`,
+            [req.decode.uid, "[URL] " + (title || new URL(url).hostname), content, 1, 1]
+          );
+
+          results.push({ url: url.trim(), status: "ok", chars: text.length });
+        } else {
+          results.push({ url: url.trim(), status: "skip", reason: "Konten terlalu pendek" });
+        }
+      } catch (e) {
+        results.push({ url: url.trim(), status: "error", reason: e.message?.substring(0, 100) });
+      }
+    }
+
+    const ok = results.filter((r) => r.status === "ok").length;
+    res.json({
+      success: ok > 0,
+      msg: `${ok}/${urls.length} URL berhasil diproses`,
+      data: { results },
+    });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
+  }
+});
+
+// POST /api/user/upload_ai_pdf — upload PDF, extract text, simpan knowledge
+router.post("/upload_ai_pdf", validateUser, async (req, res) => {
+  try {
+    if (!req.files || !req.files.file) {
+      return res.json({ success: false, msg: "File PDF wajib diupload" });
+    }
+
+    const file = req.files.file;
+    if (file.mimetype !== "application/pdf" && !file.name?.toLowerCase().endsWith(".pdf")) {
+      return res.json({ success: false, msg: "Hanya file PDF yang diterima" });
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      return res.json({ success: false, msg: "PDF maksimal 5MB" });
+    }
+
+    const pdfParse = require("pdf-parse");
+    const data = await pdfParse(file.data);
+
+    let text = (data.text || "").replace(/\s+/g, " ").trim();
+    text = text.substring(0, 5000);
+
+    if (text.length < 50) {
+      return res.json({ success: false, msg: "Teks PDF terlalu pendek / tidak terbaca" });
+    }
+
+    const title = file.name.replace(/\.pdf$/i, "");
+    const content = JSON.stringify({
+      headers: ["title", "source", "content"],
+      rows: [{ title: title, source: file.name, content: text }],
+    });
+
+    await query(
+      `INSERT INTO ai_knowledge (uid, title, content, item_count, is_active) VALUES (?,?,?,?,?)`,
+      [req.decode.uid, "[PDF] " + title, content, 1, 1]
+    );
+
+    res.json({ success: true, msg: `PDF "${file.name}" berhasil diproses (${text.length} karakter)`, data: { chars: text.length } });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: "Gagal memproses PDF: " + (err.message?.substring(0, 100) || "unknown") });
+  }
+});
+
+// POST /api/user/upload_ai_faq — input manual Content/FAQ (mode: faq | summary)
+router.post("/upload_ai_faq", validateUser, async (req, res) => {
+  try {
+    let { title, mode, faqs, summary } = req.body;
+    mode = (mode || "faq").toLowerCase();
+    const campaign = (title || "").trim() || "FAQ Manual";
+
+    if (mode === "summary") {
+      const text = (summary || "").trim();
+      if (text.length < 20) {
+        return res.json({ success: false, msg: "Summary minimal 20 karakter" });
+      }
+      const content = JSON.stringify({
+        headers: ["title", "content"],
+        rows: [{ title: campaign, content: text.substring(0, 8000) }],
+      });
+      await query(
+        `INSERT INTO ai_knowledge (uid, title, content, item_count, is_active) VALUES (?,?,?,?,?)`,
+        [req.decode.uid, "[Summary] " + campaign, content, 1, 1]
+      );
+      return res.json({ success: true, msg: `Summary "${campaign}" tersimpan`, data: { item_count: 1 } });
+    }
+
+    // mode === "faq"
+    if (typeof faqs === "string") {
+      try { faqs = JSON.parse(faqs); } catch (e) {
+        return res.json({ success: false, msg: "Format JSON FAQ tidak valid" });
+      }
+    }
+    if (!Array.isArray(faqs) || faqs.length === 0) {
+      return res.json({ success: false, msg: "Minimal 1 pasangan pertanyaan & jawaban" });
+    }
+
+    const rows = [];
+    for (const f of faqs) {
+      const question = (f?.question || f?.q || "").toString().trim();
+      const answer = (f?.answer || f?.a || "").toString().trim();
+      if (!question || !answer) continue;
+      const row = { question, answer };
+      const category = (f?.category || "").toString().trim();
+      if (category) row.category = category;
+      rows.push(row);
+    }
+
+    if (rows.length === 0) {
+      return res.json({ success: false, msg: "Tidak ada FAQ valid (question + answer wajib diisi)" });
+    }
+
+    const content = JSON.stringify({ headers: ["category", "question", "answer"], rows });
+    await query(
+      `INSERT INTO ai_knowledge (uid, title, content, item_count, is_active) VALUES (?,?,?,?,?)`,
+      [req.decode.uid, "[FAQ] " + campaign, content, rows.length, 1]
+    );
+
+    res.json({ success: true, msg: `${rows.length} FAQ tersimpan di "${campaign}"`, data: { item_count: rows.length } });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
+  }
+});
+
+// GET /api/user/ai_usage — statistik pemakaian AI (jumlah balasan + estimasi token)
+router.get("/ai_usage", validateUser, async (req, res) => {
+  try {
+    const uid = req.decode.uid;
+
+    const [tot] = await query(
+      `SELECT COUNT(*) AS replies, COALESCE(SUM(total_tokens),0) AS tokens,
+              COALESCE(SUM(prompt_tokens),0) AS prompt_tokens,
+              COALESCE(SUM(completion_tokens),0) AS completion_tokens
+       FROM ai_usage_log WHERE uid = ?`,
+      [uid],
+    );
+
+    const [today] = await query(
+      `SELECT COUNT(*) AS replies, COALESCE(SUM(total_tokens),0) AS tokens
+       FROM ai_usage_log WHERE uid = ? AND DATE(created_at) = CURDATE()`,
+      [uid],
+    );
+
+    const daily = await query(
+      `SELECT DATE(created_at) AS d, COUNT(*) AS replies, COALESCE(SUM(total_tokens),0) AS tokens
+       FROM ai_usage_log
+       WHERE uid = ? AND created_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
+       GROUP BY DATE(created_at) ORDER BY d ASC`,
+      [uid],
+    );
+
+    const byModel = await query(
+      `SELECT COALESCE(model,'-') AS model, COALESCE(provider,'-') AS provider,
+              COUNT(*) AS replies, COALESCE(SUM(total_tokens),0) AS tokens
+       FROM ai_usage_log WHERE uid = ?
+       GROUP BY model, provider ORDER BY tokens DESC LIMIT 8`,
+      [uid],
+    );
+
+    res.json({
+      success: true,
+      data: {
+        total: tot || { replies: 0, tokens: 0, prompt_tokens: 0, completion_tokens: 0 },
+        today: today || { replies: 0, tokens: 0 },
+        daily: daily || [],
+        byModel: byModel || [],
+      },
+    });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
+  }
+});
+
 module.exports = router;

@@ -176,6 +176,21 @@ const checkWaForms = async (req, res, next) => {
   }
 };
 
+const checkQrBroadcast = async (req, res, next) => {
+  try {
+    if (req.plan?.allow_qr_broadcast > 0) {
+      next();
+    } else {
+      return res.json({
+        msg: "Your plan does not allow you this feature",
+      });
+    }
+  } catch (err) {
+    logger.log(err);
+    res.json({ msg: "server error", err });
+  }
+};
+
 module.exports = {
   checkPlan,
   checkContactLimit,
@@ -186,4 +201,5 @@ module.exports = {
   checkWaForms,
   checkInstaInbox,
   checkTeleInbox,
+  checkQrBroadcast,
 };

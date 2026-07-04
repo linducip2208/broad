@@ -2,7 +2,7 @@ const router = require("express").Router();
 const { query } = require("../database/dbpromise.js");
 const randomstring = require("randomstring");
 const validateUser = require("../middlewares/user.js");
-const { checkPlan } = require("../middlewares/plan.js");
+const { checkPlan, checkQrBroadcast } = require("../middlewares/plan.js");
 const logger = require("../utils/logger.js");
 
 // ──────────────────────────────────────────────────────────────────────
@@ -10,7 +10,7 @@ const logger = require("../utils/logger.js");
 // Body wajib: title, instance_ids (array), phonebook, message_type, message_content
 // Body opsional: schedule, timezone, min_delay, max_delay, batch_size, batch_delay
 // ──────────────────────────────────────────────────────────────────────
-router.post("/add_new", validateUser, checkPlan, async (req, res) => {
+router.post("/add_new", validateUser, checkPlan, checkQrBroadcast, async (req, res) => {
   try {
     const {
       title,
@@ -440,6 +440,41 @@ router.get("/active_instances", validateUser, async (req, res) => {
   } catch (err) {
     logger.error(err);
     res.json({ success: false, msg: "Terjadi kesalahan" });
+  }
+});
+
+// ──────────────────────────────────────────────────────────────────────
+// GET /export_csv/:id  —  Export log broadcast ke CSV
+// ──────────────────────────────────────────────────────────────────────
+router.get("/export_csv/:id", validateUser, async (req, res) => {
+  try {
+    const logs = await query(
+      `SELECT contact_name as Nama, contact_mobile as Nomor, status as Status, 
+              instance_id as Instance, error_message as Error, 
+              DATE_FORMAT(sent_at, '%Y-%m-%d %H:%i:%s') as Terkirim
+       FROM qr_broadcast_log 
+       WHERE broadcast_id = ? AND uid = ?
+       ORDER BY id ASC`,
+      [req.params.id, req.decode.uid],
+    );
+
+    if (!logs || logs.length === 0) {
+      return res.json({ success: false, msg: "Tidak ada log" });
+    }
+
+    const headers = Object.keys(logs[0]);
+    const csvRows = [headers.join(",")];
+    logs.forEach((row) => {
+      csvRows.push(headers.map((h) => '"' + String(row[h] || "").replace(/"/g, '""') + '"').join(","));
+    });
+
+    const csv = "\uFEFF" + csvRows.join("\n");
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="broadcast-${req.params.id}.csv"`);
+    res.send(csv);
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
   }
 });
 

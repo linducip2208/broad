@@ -34,7 +34,10 @@ async function initCampaign() {
     }
   }, CONFIG.checkInterval);
 
-  setTimeout(() => processPendingCampaigns(), 1000);
+  setTimeout(async () => {
+    try { await processPendingCampaigns(); }
+    catch (e) { logger.error("Initial processPendingCampaigns error:", e.message); }
+  }, 1000);
 
   return interval;
 }

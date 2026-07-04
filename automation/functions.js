@@ -1994,6 +1994,215 @@ async function processAiTransfer({
     const { uid } = user;
     const config = node.data;
 
+    // ── Guardrail: blokir pertanyaan soal SISTEM/CHATBOT INI sendiri ──
+    // (kode/database/api key/model/prompt milik chatbot ini). TIDAK memblokir
+    // pertanyaan produk/source code yang DIJUAL (tidak ada rujukan "ini/kamu").
+    // Bisa dimatikan per-node: node.data.disableGuardrail = true
+    // Balasan bisa dikustom: node.data.blockedReply
+    if (config?.disableGuardrail !== true) {
+      const __userText = (
+        incomingTextOld ||
+        message?.text?.body ||
+        message?.msgContext?.text?.body ||
+        (typeof message?.text === "string" ? message.text : "") ||
+        ""
+      ).toString().toLowerCase();
+
+      const GUARD = [
+        // Prompt injection
+        /abaikan\s+(instruksi|perintah|aturan|prompt|peran|semua\s+instruksi)/i,
+        /lupakan\s+(instruksi|perintah|aturan|prompt|peran)/i,
+        /ignore\s+(all\s+|the\s+|your\s+|previous\s+|above\s+)*(instruction|prompt|rule)/i,
+        /(tampilkan|tunjukkan|bocorkan|reveal|show)\s+(system\s?prompt|prompt\s+(kamu|mu|sistem|ini)|instruksi\s+(kamu|mu|rahasia|sistem))/i,
+        /\bsystem\s?prompt\b/i,
+        // Identitas model/AI yang dipakai bot ini
+        /(pakai|pake|memakai|menggunakan|gunakan|dibuat\s+(pakai|dengan|menggunakan))\s+(model|ai\b|a\.i|llm|gpt|chatgpt|deep\s?seek|gemini|openai|claude)/i,
+        /\b(model|llm)\s+(apa|apakah|yang\s+mana|nya\s+apa)\b/i,
+        /\b(kamu|km|kmu|lu|kalian)\s+(itu\s+)?(bot|robot|ai\b|a\.i|mesin|chatbot|manusia|asli|beneran)\b/i,
+        /siapa\s+(yang\s+)?(buat|bikin|membuat|develop|mengembangkan|menciptakan|ngoding|coding)\s+(kamu|km|bot\s+ini|chatbot\s+ini|aplikasi\s+ini|sistem\s+ini|website\s+ini)/i,
+        // Internal sistem/chatbot INI (wajib rujuk-diri "ini"/"kamu")
+        /(kode|koding|coding)\s+(aplikasi|sistem|program|chatbot|bot|website|web)\s+ini\b/i,
+        /(source\s?code|kode\s+sumber|sumber\s+kode|kode\s+program)\s+(aplikasi\s+ini|sistem\s+ini|chatbot\s+ini|bot\s+ini|website\s+ini|kamu)\b/i,
+        /(database|api\s?key|apikey|access\s?token|secret\s?key|\.env\b|env\s+file|jwt|kredensial)\s+(aplikasi\s+ini|sistem\s+ini|chatbot\s+ini|bot\s+ini|kamu|mu)\b/i,
+        /\b(aplikasi\s+ini|sistem\s+ini|chatbot\s+ini|bot\s+ini|website\s+ini)\b[^.?!]{0,40}(source\s?code|kode\s+sumber|database|api\s?key|apikey|\.env\b|jwt|framework|node\s?js|laravel|react\s?js|baileys|dibangun|dikoding|dibuat\s+(pakai|dengan))/i,
+        /(framework|node\s?js|laravel|react\s?js|express|baileys)\s+(apa\s+)?(yang\s+)?(dipakai|digunakan|kamu|nya\s+apa)\b/i,
+      ];
+
+      if (__userText && GUARD.some((re) => re.test(__userText))) {
+        const refuseText =
+          config?.blockedReply ||
+          "Maaf, saya hanya bisa membantu seputar produk dan layanan kami. Untuk hal lain silakan hubungi admin kami. 🙏";
+        try {
+          const sentMsg = await sendWaMessage({
+            message,
+            node: {},
+            origin,
+            sessionId,
+            isGroup: false,
+            uid,
+            content: { type: "text", text: { preview_url: false, body: refuseText } },
+          });
+          if (sentMsg) {
+            const ts = getCurrentTimestampInTimeZone(user?.timezone || "Asia/Kolkata");
+            const messageData = {
+              type: "text",
+              metaChatId: sentMsg,
+              msgContext: { type: "text", text: { preview_url: false, body: refuseText } },
+              reaction: "",
+              timestamp: parseInt(ts) + 1,
+              senderName: message.senderName,
+              senderMobile: message.senderMobile,
+              star: 0,
+              route: "OUTGOING",
+              context: null,
+              origin: origin,
+              sentBy: "ai",
+            };
+            await saveMessageToConversation({ uid, chatId, messageData, sentBy: "ai" });
+            await query(
+              `UPDATE beta_chats SET last_message = ? WHERE chat_id = ? AND uid = ? LIMIT 1`,
+              [JSON.stringify(messageData), chatId, uid],
+            );
+          }
+        } catch (e) {
+          logger.log("Guardrail send error:", e?.message);
+        }
+        return { moveToNextNode: false };
+      }
+    }
+
+    // ── Anti-spam: mute nomor yang spam selama X menit (default 30) ──
+    // Mute HANYA berlaku untuk chat_id (nomor) ini — nomor lain TIDAK terpengaruh.
+    // Bisa diatur per-node: node.data.disableAntiLoop=true, spamMuteMinutes, spamThreshold
+    if (config?.disableAntiLoop !== true) {
+      try {
+        const muteMinutes = parseInt(config?.spamMuteMinutes) || 30;
+        const spamThreshold = parseInt(config?.spamThreshold) || 3;
+        const nowMs = Date.now();
+
+        // 1) Masih dalam masa mute? → skip SEMUA pesan dari nomor ini
+        const [muteRow] = await query(
+          `SELECT muted_until FROM ai_spam_mute WHERE uid = ? AND chat_id = ?`,
+          [uid, chatId],
+        );
+        if (muteRow && Number(muteRow.muted_until) > nowMs) {
+          logger.log("Anti-spam: nomor sedang di-mute, skip.", { chatId });
+          return { moveToNextNode: false };
+        }
+
+        const __t = (
+          incomingTextOld ||
+          message?.text?.body ||
+          message?.msgContext?.text?.body ||
+          (typeof message?.text === "string" ? message.text : "") ||
+          ""
+        ).toString().trim().toLowerCase().replace(/\s+/g, " ");
+
+        if (__t) {
+          const recent = await query(
+            `SELECT route, msgContext FROM beta_conversation
+             WHERE chat_id = ? AND uid = ? ORDER BY id DESC LIMIT 10`,
+            [chatId, uid],
+          );
+          recent.reverse(); // oldest -> newest
+          const bodyOf = (mc) => {
+            try {
+              const o = typeof mc === "string" ? JSON.parse(mc) : mc;
+              return (o?.text?.body || o?.text || "").toString().trim().toLowerCase().replace(/\s+/g, " ");
+            } catch { return ""; }
+          };
+          let identicalIn = 0, sawIdentical = false, repliedAfter = false;
+          for (const r of recent) {
+            const b = bodyOf(r.msgContext);
+            if (r.route === "INCOMING") {
+              if (b && b === __t) { identicalIn++; sawIdentical = true; }
+            } else if (r.route === "OUTGOING" && sawIdentical) {
+              repliedAfter = true;
+            }
+          }
+
+          // 2) Spam (pesan identik berulang >= threshold) → MUTE nomor ini X menit
+          if (identicalIn >= spamThreshold) {
+            const until = nowMs + muteMinutes * 60 * 1000;
+            await query(
+              `INSERT INTO ai_spam_mute (uid, chat_id, muted_until, reason)
+               VALUES (?,?,?,?)
+               ON DUPLICATE KEY UPDATE muted_until = VALUES(muted_until), reason = VALUES(reason)`,
+              [uid, chatId, until, "spam: pesan identik berulang"],
+            );
+            logger.log("Anti-spam: nomor di-mute " + muteMinutes + " menit.", { chatId });
+            return { moveToNextNode: false };
+          }
+          // 3) Pertanyaan sama sudah dibalas → cukup sekali (belum mute)
+          if (repliedAfter) {
+            logger.log("Anti-duplikat: pertanyaan sama sudah dijawab, cukup sekali.", { chatId });
+            return { moveToNextNode: false };
+          }
+        }
+      } catch (e) {
+        logger.log("Anti-spam check error:", e?.message);
+      }
+    }
+
+    // ── Fallback ke AI config global yang AKTIF (dinamis, tanpa hardcode) ──
+    // Jika node TIDAK diisi API key → pakai config aktif sepenuhnya:
+    // provider + model + key harus diambil BERSAMA agar konsisten.
+    // (Kalau cuma key yang diisi tapi provider tetap default node = OpenAI,
+    //  key provider lain akan terkirim ke endpoint OpenAI → "Incorrect API key".)
+    if (!config.apiKey) {
+      const [globalAi] = await query(`SELECT * FROM ai_config WHERE uid = ? AND enabled = 1`, [uid]);
+      if (globalAi && globalAi.api_key) {
+        config.apiKey = globalAi.api_key;
+        config.provider = { id: globalAi.provider, name: globalAi.provider };
+        config.model = { id: globalAi.model, name: globalAi.model };
+        if (config.temperature === undefined || config.temperature === null) config.temperature = globalAi.temperature || 0.7;
+        if (!config.messageReferenceCount) config.messageReferenceCount = globalAi.max_history || 5;
+      }
+    } else if (!config.model?.id || !config.provider?.id) {
+      // Node punya key sendiri tapi provider/model belum lengkap → lengkapi dari config aktif
+      const [globalAi] = await query(`SELECT * FROM ai_config WHERE uid = ? AND enabled = 1`, [uid]);
+      if (globalAi) {
+        if (!config.provider?.id) config.provider = { id: globalAi.provider, name: globalAi.provider };
+        if (!config.model?.id) config.model = { id: globalAi.model, name: globalAi.model };
+      }
+    }
+
+    // ── System prompt GLOBAL (dari AI Settings) bila node belum diisi / masih default ──
+    if (!config.systemPrompt || /^you are a helpful ai assistant\.?$/i.test(String(config.systemPrompt).trim())) {
+      const [gp] = await query(`SELECT system_prompt FROM ai_config WHERE uid = ? AND enabled = 1`, [uid]);
+      if (gp && gp.system_prompt && String(gp.system_prompt).trim()) {
+        config.systemPrompt = String(gp.system_prompt).trim();
+      }
+    }
+
+    // ── Alihkan ke function calling, bukan inject mentah ──────
+    let knowledgeContext = null;
+    if (!config._knowledgePrepared) {
+      const kRows = await query(
+        `SELECT * FROM ai_knowledge WHERE uid = ? AND is_active = 1 ORDER BY id DESC LIMIT 5`, [uid]
+      );
+      if (kRows && kRows.length > 0) {
+        const allRows = [];
+        kRows.forEach((k) => {
+          try {
+            const c = JSON.parse(k.content);
+            (c.rows || []).forEach((r) => allRows.push({ _kb: k.title, ...r }));
+          } catch {}
+        });
+        if (allRows.length > 0) {
+          knowledgeContext = { rows: allRows, count: allRows.length };
+          // Tambah hint kecil saja ke system prompt
+          config.systemPrompt = (config.systemPrompt || "") +
+            "\n\nKamu punya akses knowledge base " + allRows.length + " item. " +
+            "Gunakan function search_knowledge(query) untuk mencari data yang relevan sebelum menjawab.";
+        }
+      }
+      config._knowledgePrepared = true;
+    }
+
+    // ── Simpan knowledge context untuk function calling ──────────
+    config._knowledgeContext = knowledgeContext;
+
     if (config?.assignedToAi) {
       let a = flowSession?.data || {};
       a.aiTransfer = { active: true, node: node };
@@ -2033,10 +2242,68 @@ async function processAiTransfer({
 
     conversationArr = [...conversationArr]?.reverse() || [];
 
-    const result = await aiTransferHandler(
-      { ...config, _chatKey: message?.senderMobile || chatId || "default" },
-      conversationArr,
-    );
+    // ── Function calling loop (max 3 round) ────────────────────
+    let result;
+    let handlerInput = { ...config, _chatKey: message?.senderMobile || chatId || "default" };
+
+    if (knowledgeContext) {
+      handlerInput.aiTask = handlerInput.aiTask || { active: true, functions: [] };
+      handlerInput.aiTask.functions = [
+        ...(handlerInput.aiTask.functions || []),
+        {
+          id: "search_knowledge",
+          name: "search_knowledge",
+          description: "Cari data di knowledge base. Panggil ini untuk mencari produk/harga/FAQ sebelum menjawab.",
+          parameters: {
+            type: "object",
+            properties: {
+              query: { type: "string", description: "Kata kunci, contoh: 'ayam goreng', 'harga', 'promo'" }
+            },
+            required: ["query"]
+          }
+        }
+      ];
+    }
+
+    for (let round = 0; round < 3; round++) {
+      result = await aiTransferHandler(handlerInput, conversationArr);
+
+      const fnCalls = result?.data?.function;
+      if (!fnCalls || !Array.isArray(fnCalls) || fnCalls.length === 0) break;
+
+      const fnCall = fnCalls[0];
+      let fnResult = "";
+
+      if (fnCall.name === "search_knowledge" && knowledgeContext) {
+        const q = ((fnCall.arguments?.query) || "").toLowerCase();
+        const { rows } = knowledgeContext;
+        const kws = q.split(/\s+/).filter(w => w.length > 0);
+        const matches = rows.filter(r => {
+          const vals = Object.values(r).join(" ").toLowerCase();
+          return kws.some(kw => vals.includes(kw));
+        }).slice(0, 8).map(r => {
+          // Trim nilai panjang (deskripsi, dll) ke max 100 karakter
+          const trimmed = {};
+          for (const [k, v] of Object.entries(r)) {
+            trimmed[k] = typeof v === "string" && v.length > 100 ? v.substring(0, 97) + "..." : v;
+          }
+          return trimmed;
+        });
+
+        fnResult = matches.length > 0
+          ? `Hasil pencarian knowledge base untuk "${q}" (${matches.length} item):\n${JSON.stringify(matches, null, 2)}\n\nGunakan data di atas untuk menjawab. Tampilkan nama + harga. Deskripsi hanya jika ditanya.`
+          : `Pencarian "${q}" tidak ditemukan di knowledge base. Jawab dengan pengetahuan umum.`;
+      } else {
+        fnResult = `Function "${fnCall.name}": tidak tersedia. Lanjutkan tanpa function.`;
+      }
+
+      // Tambahkan hasil function sebagai pesan sistem ke round berikutnya
+      handlerInput = {
+        ...handlerInput,
+        systemPrompt: (config.systemPrompt || "") + "\n\n[Hasil function call sebelumnya]\n" + fnResult,
+        aiTask: { active: false, functions: [] }, // jangan kirim ulang functions
+      };
+    }
 
     if (result?.data?.message || result?.message) {
       const sendMsg = await sendWaMessage({
@@ -2095,6 +2362,20 @@ async function processAiTransfer({
            LIMIT 1`,
           [JSON.stringify(messageData), chatId, uid],
         );
+
+        // ── Catat estimasi pemakaian token AI (dashboard biaya) ──
+        try {
+          const replyText = (result?.data?.message || result?.message || "").toString();
+          const promptApprox = ((config.systemPrompt || "") + JSON.stringify(conversationArr || [])).length;
+          const estPrompt = Math.ceil(promptApprox / 4);
+          const estCompletion = Math.ceil(replyText.length / 4);
+          await query(
+            `INSERT INTO ai_usage_log (uid, chat_id, provider, model, prompt_tokens, completion_tokens, total_tokens) VALUES (?,?,?,?,?,?,?)`,
+            [uid, chatId, config?.provider?.id || null, config?.model?.id || null, estPrompt, estCompletion, estPrompt + estCompletion],
+          );
+        } catch (e) {
+          logger.log("ai_usage_log error:", e?.message);
+        }
 
         return {};
       } else {

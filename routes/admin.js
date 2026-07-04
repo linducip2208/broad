@@ -79,7 +79,8 @@ router.post("/add_plan", adminValidator, async (req, res) => {
       rest_api_qr,
       instagram_inbox,
       telegram_inbox,
-      allow_wa_forms, // ✅ NEW
+      allow_wa_forms,
+      allow_qr_broadcast,
     } = req.body;
 
     if (!title || !short_description || !plan_duration_in_days) {
@@ -89,8 +90,8 @@ router.post("/add_plan", adminValidator, async (req, res) => {
     await query(
       `INSERT INTO plan (title, short_description, allow_tag, allow_note, allow_chatbot, 
         contact_limit, allow_api, is_trial, price, price_strike, plan_duration_in_days, 
-        qr_account, wa_warmer, rest_api_qr, instagram_inbox, telegram_inbox, allow_wa_forms) 
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, // ✅ 17 values
+        qr_account, wa_warmer, rest_api_qr, instagram_inbox, telegram_inbox, allow_wa_forms, allow_qr_broadcast) 
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         title,
         short_description,
@@ -108,7 +109,8 @@ router.post("/add_plan", adminValidator, async (req, res) => {
         rest_api_qr ? 1 : 0,
         instagram_inbox ? 1 : 0,
         telegram_inbox ? 1 : 0,
-        allow_wa_forms ? 1 : 0, // ✅ NEW
+        allow_wa_forms ? 1 : 0,
+        allow_qr_broadcast ? 1 : 0,
       ],
     );
 
@@ -140,7 +142,8 @@ router.post("/update_plan_data", adminValidator, async (req, res) => {
       rest_api_qr,
       instagram_inbox,
       telegram_inbox,
-      allow_wa_forms, // ✅ NEW
+      allow_wa_forms,
+      allow_qr_broadcast,
     } = req.body;
 
     if (!id) return res.json({ success: false, msg: "Plan ID is required" });
@@ -154,7 +157,8 @@ router.post("/update_plan_data", adminValidator, async (req, res) => {
         price = ?, price_strike = ?, plan_duration_in_days = ?,
         qr_account = ?, wa_warmer = ?, rest_api_qr = ?,
         instagram_inbox = ?, telegram_inbox = ?,
-        allow_wa_forms = ?  -- ✅ NEW
+        allow_wa_forms = ?,
+        allow_qr_broadcast = ?
        WHERE id = ?`,
       [
         title,
@@ -173,7 +177,8 @@ router.post("/update_plan_data", adminValidator, async (req, res) => {
         rest_api_qr ? 1 : 0,
         instagram_inbox ? 1 : 0,
         telegram_inbox ? 1 : 0,
-        allow_wa_forms ? 1 : 0, // ✅ NEW
+        allow_wa_forms ? 1 : 0,
+        allow_qr_broadcast ? 1 : 0,
         id,
       ],
     );
@@ -1893,6 +1898,119 @@ router.post("/send_fcm_manul", adminValidator, async (req, res) => {
       msg:
         err.message || "Something went wrong while sending push notifications.",
     });
+  }
+});
+
+// ─── Maintenance / Reset Data (ADMIN ONLY, aman) ──────────────────────────
+// Hanya membersihkan chat lama & log. TIDAK menyentuh settingan/AI/bot/kontak.
+const SAFE_CLEANUP_TABLES = {
+  beta_conversation:  { col: "createdAt",  label: "Riwayat chat (pesan)" },
+  flow_session:       { col: "createdAt",  label: "Status percakapan lama" },
+  broadcast_log:      { col: "createdAt",  label: "Log broadcast" },
+  beta_campaign_logs: { col: "createdAt",  label: "Log campaign" },
+  beta_api_logs:      { col: "createdAt",  label: "Log API" },
+  webhook_logs:       { col: "created_at", label: "Log webhook" },
+  qr_broadcast_log:   { col: "createdAt",  label: "Log QR broadcast" },
+  wa_call_logs:       { col: "created_at", label: "Log panggilan WA" },
+  agent_chats:        { col: "createdAt",  label: "Log agent chat" },
+  ai_usage_log:       { col: "created_at", label: "Statistik pemakaian AI" },
+  ai_spam_mute:       { col: "created_at", label: "Mute anti-spam (sementara)" },
+};
+
+router.get("/maintenance_preview", adminValidator, async (req, res) => {
+  try {
+    const days = Math.max(0, parseInt(req.query.days) || 30);
+    const rows = [];
+    for (const [table, meta] of Object.entries(SAFE_CLEANUP_TABLES)) {
+      try {
+        const [c] = await query(
+          `SELECT COUNT(*) AS c FROM \`${table}\` WHERE \`${meta.col}\` < (NOW() - INTERVAL ? DAY)`,
+          [days],
+        );
+        const [tot] = await query(`SELECT COUNT(*) AS c FROM \`${table}\``);
+        rows.push({ table, label: meta.label, to_delete: c.c, total: tot.c });
+      } catch (e) {
+        rows.push({ table, label: meta.label, to_delete: 0, total: 0, missing: true });
+      }
+    }
+    res.json({ success: true, days, data: rows });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
+  }
+});
+
+router.post("/maintenance_cleanup", adminValidator, async (req, res) => {
+  try {
+    const days = Math.max(0, parseInt(req.body.days) || 30);
+    const requested = Array.isArray(req.body.tables) && req.body.tables.length
+      ? req.body.tables
+      : Object.keys(SAFE_CLEANUP_TABLES);
+    // hanya izinkan tabel dalam whitelist
+    const tables = requested.filter((t) => SAFE_CLEANUP_TABLES[t]);
+    if (tables.length < 1) {
+      return res.json({ success: false, msg: "Tidak ada tabel valid untuk dibersihkan" });
+    }
+
+    const fs = require("fs");
+    const path = require("path");
+    const { spawnSync } = require("child_process");
+    const dir = path.join(__dirname, "..", "backups");
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const ts = new Date().toISOString().replace(/[:.]/g, "-");
+    let backupFile = null;
+
+    // 1) Backup dulu (mysqldump → fallback JSON)
+    try {
+      const bin = process.env.MYSQLDUMP_PATH || "mysqldump";
+      const args = [
+        `-h${process.env.DBHOST || "localhost"}`, `-P${process.env.DBPORT || 3306}`,
+        `-u${process.env.DBUSER}`, `-p${process.env.DBPASS}`,
+        "--single-transaction", "--quick", "--skip-lock-tables",
+        process.env.DBNAME, ...tables,
+      ];
+      const r = spawnSync(bin, args, { encoding: "buffer", maxBuffer: 1024 * 1024 * 512 });
+      if (r.status === 0 && r.stdout && r.stdout.length > 0) {
+        backupFile = path.join(dir, `cleanup-${ts}.sql`);
+        fs.writeFileSync(backupFile, r.stdout);
+      }
+    } catch (e) { /* fallback */ }
+
+    if (!backupFile) {
+      const dump = {};
+      for (const table of tables) {
+        try {
+          dump[table] = await query(
+            `SELECT * FROM \`${table}\` WHERE \`${SAFE_CLEANUP_TABLES[table].col}\` < (NOW() - INTERVAL ? DAY)`,
+            [days],
+          );
+        } catch (e) { dump[table] = { error: e.message }; }
+      }
+      backupFile = path.join(dir, `cleanup-${ts}.json`);
+      fs.writeFileSync(backupFile, JSON.stringify(dump, null, 2), "utf8");
+    }
+
+    // 2) Hapus by umur (aman, hanya data lama)
+    const result = [];
+    let totalDeleted = 0;
+    for (const table of tables) {
+      try {
+        const r = await query(
+          `DELETE FROM \`${table}\` WHERE \`${SAFE_CLEANUP_TABLES[table].col}\` < (NOW() - INTERVAL ? DAY)`,
+          [days],
+        );
+        const del = r.affectedRows || 0;
+        totalDeleted += del;
+        result.push({ table, deleted: del });
+      } catch (e) {
+        result.push({ table, deleted: 0, error: e.message });
+      }
+    }
+
+    res.json({ success: true, backup: path.basename(backupFile), days, total_deleted: totalDeleted, result });
+  } catch (err) {
+    logger.error(err);
+    res.json({ success: false, msg: err.message });
   }
 });
 

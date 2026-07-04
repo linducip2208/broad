@@ -81,7 +81,10 @@ async function getCachedSession(instanceId) {
 async function initQrBroadcast() {
   logger.log("[QR-BROADCAST] Background loop started");
 
-  setTimeout(() => processBroadcasts(), 2000);
+  setTimeout(async () => {
+    try { await processBroadcasts(); }
+    catch (e) { logger.error("[QR-BROADCAST] Initial processBroadcasts error:", e.message); }
+  }, 2000);
 
   const interval = setInterval(async () => {
     try {
@@ -194,6 +197,7 @@ async function processOneBroadcast(bc) {
   const pending = await query(
     `SELECT * FROM qr_broadcast_log 
      WHERE broadcast_id = ? AND status = 'PENDING'
+     AND (next_retry_at IS NULL OR next_retry_at <= NOW())
      ORDER BY id ASC
      LIMIT ?`,
     [bc.broadcast_id, bc.batch_size * instanceIds.length],
@@ -304,10 +308,22 @@ async function processOneBroadcast(bc) {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     } catch (sendErr) {
       logger.error(`[QR-BROADCAST] Error sending to ${log.contact_mobile} via ${assignedInsId}: ${sendErr.message}`);
-      await query(
-        `UPDATE qr_broadcast_log SET status = 'FAILED', error_message = ? WHERE id = ?`,
-        [sendErr.message?.substring(0, 500) || "Unknown error", log.id],
-      );
+
+      const currentRetry = parseInt(log.retry_count || 0);
+      const maxRetries = 3;
+
+      if (currentRetry < maxRetries) {
+        const retryDelay = (currentRetry + 1) * 60000; // 1min, 2min, 3min
+        await query(
+          `UPDATE qr_broadcast_log SET status = 'PENDING', retry_count = ?, error_message = ?, next_retry_at = DATE_ADD(NOW(), INTERVAL ? SECOND) WHERE id = ?`,
+          [currentRetry + 1, sendErr.message?.substring(0, 300) || "Unknown error", Math.floor(retryDelay / 1000), log.id],
+        );
+      } else {
+        await query(
+          `UPDATE qr_broadcast_log SET status = 'FAILED', error_message = ? WHERE id = ?`,
+          [sendErr.message?.substring(0, 500) || "Unknown error", log.id],
+        );
+      }
     }
   }
 

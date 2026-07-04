@@ -1,4 +1,14 @@
 require("dotenv").config({ silent: true });
+
+// ─── Global error handlers — prevent crash ────────────────────────────────
+process.on("uncaughtException", (err) => {
+  console.error("[FATAL] Uncaught Exception:", err.message);
+  console.error(err.stack);
+});
+process.on("unhandledRejection", (reason, promise) => {
+  console.error("[FATAL] Unhandled Rejection at:", promise, "reason:", reason?.message || reason);
+});
+
 const express = require("express");
 const cors = require("cors");
 const fs = require("fs");
@@ -200,11 +210,15 @@ const server = app.listen(process.env.PORT || 3010, () => {
 
   updateLangJsonFromEnglish();
   init();
-  setTimeout(() => {
-    warmerLoopInit();
-    initCampaign();
-    initQrBroadcast();
-    initTele();
+  setTimeout(async () => {
+    try {
+      warmerLoopInit();
+      initCampaign();
+      initQrBroadcast();
+      initTele();
+    } catch (e) {
+      console.error("Init loops error:", e.message);
+    }
   }, 1000);
 });
 
